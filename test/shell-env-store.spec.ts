@@ -45,6 +45,7 @@ describe('ShellEnvStore', () => {
     }))
     await store.refresh('manual')
     expect(store.injectedEnv()).toEqual({ PATH: '/from/snapshot:/custom', EXTRA: '1', DROP: undefined })
+    expect(store.expansionScope()).toEqual({ PATH: '/from/snapshot:/custom', EXTRA: '1', DROP: undefined })
     expect(store.status()).toMatchObject({
       phase: 'ready',
       enabled: true,

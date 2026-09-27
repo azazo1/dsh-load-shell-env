@@ -24,11 +24,26 @@ export const STATUS_PATH = '/api/plugins/dsh-load-shell-env/status'
 /** 手动刷新路由 (exact). */
 export const REFRESH_PATH = '/api/plugins/dsh-load-shell-env/refresh'
 
+/** 当前会话临时 env 的读写路由 (exact, GET 读已应用文本, PUT 应用). */
+export const SESSION_ENV_PATH = '/api/plugins/dsh-load-shell-env/session-env'
+
 /** 刷新请求必须带的自定义头, 只是防误触, 不是安全边界. */
 export const REFRESH_HEADER = 'x-dsh-load-shell-env'
 
 /** 刷新请求体的上限. */
 export const MAX_REQUEST_BODY_BYTES = 4096
+
+/** 会话临时 env 请求体的上限 (文本本身, 含 JSON 外壳). */
+export const MAX_SESSION_ENV_BODY_BYTES = 64 * 1024
+
+/** 会话 id 长度上限; 超过视为非法, 避免把任意长字符串当键. */
+export const MAX_SESSION_ID_LENGTH = 256
+
+/** conversation.view 里环境 tab 的 id. */
+export const SESSION_ENV_VIEW_ID = PLUGIN_NAME
+
+/** conversation.view 里环境 tab 的顺序: 对话 0, 轨迹 10, 环境在轨迹右边. */
+export const SESSION_ENV_VIEW_ORDER = 20
 
 /** 每一级 stage 的默认超时 (毫秒). */
 export const DEFAULT_ENV_TIMEOUT_MS = 10_000

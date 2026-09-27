@@ -29,6 +29,8 @@ terminal tools); see "Terminal inheritance".
   agent terminal tools receive the same injection layer.
 - A **status row and manual refresh** on the settings card, showing when the last read
   happened, how long it took, which names are injected, and why a read failed.
+- A **session overlay** tab in the conversation area (`Chat | Trajectory | Environment`): a
+  per-session `.env` that lives in Host memory and is never written to disk.
 
 ## What it does not do
 
@@ -36,8 +38,9 @@ terminal tools); see "Terminal inheritance".
   variables, while the shell inside keeps running your own configuration.
 - It does not change the agent loop, tool schemas or the system prompt, and exposes no tool
   to the model.
-- It persists no environment value: the snapshot lives in memory and the HTTP routes return
-  status and names only.
+- It persists no environment value: the snapshot lives in memory. Status and refresh return
+  names only; the session-env route returns the source text you typed so the editor can show
+  it, but that text is still not written to disk.
 - It does not cover MCP stdio servers or processes other plugins spawn themselves (they do
   not go through `ctx.shell`).
 - Windows is unsupported in this release (see "Implementation notes").
@@ -143,6 +146,24 @@ DROP=
 - Names with the `DSH_` prefix are rejected: that namespace holds the facts the harness
   builds for each execution.
 
+### Session overlay
+
+The conversation area has an **Environment** tab after Trajectory. It edits a temporary
+`.env` for the **current session** only:
+
+- Same syntax as the plugin-page custom env, including `$VAR` expansion and `KEY=` deletion.
+- Nothing is injected until you click Apply. Discard reverts the editor to the last applied
+  text; Clear applies an empty overlay.
+- The applied text lives in Host memory. Switching sessions or tabs keeps it; restarting the
+  Host or unloading the plugin clears it. Unapplied drafts live in the browser until you
+  refresh the page.
+- Fork / subagent sessions copy the parent's **then-current applied text** at creation;
+  later edits do not follow.
+- With the master switch off you can still edit and apply, but commands and terminals will
+  not receive this layer.
+- `GET/PUT /api/plugins/dsh-load-shell-env/session-env` round-trips the source text (not the
+  expanded values). Invalid syntax is rejected with 400 and does not change what was applied.
+
 ### Status and refresh
 
 The status row shows the phase (disabled / not read yet / reading / succeeded / failed),
@@ -160,7 +181,8 @@ The final child environment, lowest to highest:
    `GIT_PAGER=cat`);
 3. whitelisted snapshot values;
 4. the custom env (it can override or delete anything above);
-5. `DSH_*` facts (always highest, written by the harness itself).
+5. the session overlay (same syntax as the custom env; only for the current session);
+6. `DSH_*` facts (always highest, written by the harness itself).
 
 Note that layers 3 and 4 sit above layer 2: putting `TERM` / `PAGER` / `GIT_PAGER` /
 `NO_COLOR` into the import list or the custom env overrides what dsh prepared for tool output
@@ -179,7 +201,9 @@ too, which covers two places:
 Neither path goes through `ctx.shell`: both call `ctx.subprocess.spawnTerminal()` directly and
 start from the provider's scrubbed inherited environment plus a `DSH_SESSION_ID`. So while the
 plugin is loaded it wraps the provider instance's `spawnTerminal`, merges the same injection
-layer into every terminal spawn's `spec.env`, and restores the original method on unload.
+layer (including the session overlay when `spec.env` carries `DSH_SESSION_ID`) into every
+terminal spawn's `spec.env`, and restores the original method on unload. Running PTYs do
+not pick up later overlay edits.
 
 The merge order matches the command side: the injection layer wins over what a terminal sets
 for itself. So keep terminal-protocol variables out of the import list and the custom env:

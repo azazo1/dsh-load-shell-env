@@ -147,6 +147,14 @@ export class ShellEnvStore {
     return this.injection
   }
 
+  /**
+   * 会话 overlay 展开时看到的环境: 继承环境叠上当前全局注入层 (含 tombstone).
+   * 总开关关掉时注入层是空的, 只剩继承环境.
+   */
+  expansionScope(): Record<string, string | undefined> {
+    return { ...this.baseEnv(), ...this.injection }
+  }
+
   /** 配置不合法时的状态处理: 保留上一次可用的注入层, 只把状态置为失败. */
   reportConfigError(error: unknown): void {
     const message = error instanceof Error ? error.message : String(error)

@@ -43,6 +43,11 @@ const CSS_TEXT = `
 .dsh-lse-status[data-phase='failed'] .dsh-lse-status-line { color: var(--dsw-alias-state-error-primary); }
 .dsh-lse-section { display: flex; flex-direction: column; min-width: 0; padding: 16px 0 0; border-top: 0.5px solid var(--dsw-alias-border-l2); }
 .dsh-lse-section-title { margin: 0; font-size: 13px; font-weight: 600; line-height: 1.5; color: var(--dsw-alias-label-primary); }
+.dsh-lse-view { display: flex; flex-direction: column; gap: 12px; box-sizing: border-box; height: 100%; min-height: 0; padding: 16px; }
+.dsh-lse-view-hint, .dsh-lse-view-notice { margin: 0; font-size: 12px; line-height: 1.7; color: var(--dsw-alias-label-tertiary); }
+.dsh-lse-view-notice { color: var(--dsw-alias-label-secondary); }
+.dsh-lse-view-textarea { flex: 1; min-height: 160px; resize: none; }
+.dsh-lse-view-actions { display: flex; align-items: center; gap: 8px; }
 `
 
 /** 注入卡片样式一次; 重复调用是空操作. */

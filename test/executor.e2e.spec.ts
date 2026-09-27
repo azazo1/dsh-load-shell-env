@@ -87,9 +87,13 @@ describe('真实组合里的 ShellEnvExecutor', () => {
   it('没有读到时命令就用继承环境, 不阻塞也不失败', async () => {
     const { shell } = await boot({ mode: 'danger-full-access', config: { enabled: false, stages: STAGE } })
     expect(shell.shellEnv.status().phase).toBe('disabled')
-    const result = await run(shell, shell.resolve({ command: 'printf ok' }))
+    shell.sessionEnv.set('agent-1', 'LSE_MARK=session')
+    const result = await run(shell, shell.resolve({
+      command: 'printf \'%s\' "${LSE_MARK-unset}"',
+      dshEnv: { DSH_SESSION_ID: 'agent-1' },
+    }))
     expect(result.exitCode).toBe(0)
-    expect(result.stdout.text).toBe('ok')
+    expect(result.stdout.text).toBe('unset')
     expect(result.stdout.text).not.toContain('/injected')
   })
 
@@ -131,6 +135,28 @@ describe('真实组合里的 ShellEnvExecutor', () => {
     const result = await run(shell, shell.resolve({ command: 'printf \'%s|%s\' "${LSE_MARK-unset}" "${HOME-unset}"' }))
     expect(result.exitCode).toBe(0)
     expect(result.stdout.text).toBe('custom|unset')
+  })
+
+  it('会话 overlay 压在全局 customEnv 之上, 没有会话 id 时不注入', async () => {
+    const { shell } = await boot({
+      mode: 'danger-full-access',
+      config: {
+        enabled: true,
+        stages: [],
+        customEnv: 'LSE_MARK=global',
+      },
+    })
+    shell.sessionEnv.set('agent-1', 'LSE_MARK=session\nLSE_EXTRA=1')
+    const withSession = await run(shell, shell.resolve({
+      command: 'printf \'%s|%s\' "${LSE_MARK-unset}" "${LSE_EXTRA-unset}"',
+      dshEnv: { DSH_SESSION_ID: 'agent-1' },
+    }))
+    expect(withSession.exitCode).toBe(0)
+    expect(withSession.stdout.text).toBe('session|1')
+    const without = await run(shell, shell.resolve({
+      command: 'printf \'%s|%s\' "${LSE_MARK-unset}" "${LSE_EXTRA-unset}"',
+    }))
+    expect(without.stdout.text).toBe('global|unset')
   })
 
   it('终端进程继承同一份注入层 (真实 PTY)', async (testContext) => {

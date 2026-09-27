@@ -23,14 +23,17 @@ import { Config, validateShellEnvConfig, type ShellEnvConfig } from './config.ts
 import { PLUGIN_NAME } from './constants.ts'
 import { readShellEnvConfig } from './read-config.ts'
 import { mountShellEnvRoutes, type ShellEnvRouteHost } from './routes.ts'
+import { SessionEnvStore, sessionIdFromEnv } from './session-env-store.ts'
 import { ShellEnvStore } from './shell-env-store.ts'
 import { installTerminalEnvHook, type TerminalEnvHook } from './terminal-env.ts'
 
 export { Config, ShellEnvConfigError, validateShellEnvConfig } from './config.ts'
 export type { ShellEnvConfig, StageConfig } from './config.ts'
-export { PACKAGE_NAME, PLUGIN_NAME, REFRESH_PATH, STATUS_PATH } from './constants.ts'
+export { PACKAGE_NAME, PLUGIN_NAME, REFRESH_PATH, SESSION_ENV_PATH, STATUS_PATH } from './constants.ts'
 export type { ShellEnvStatus, ShellEnvPhase, ShellEnvFailure, ShellEnvTerminalStatus } from './shared/status.ts'
+export type { SessionEnvDocument } from './shared/session-env.ts'
 export type { ShellEnvReadConfig, ShellEnvStoreOptions, ShellEnvTrigger } from './shell-env-store.ts'
+export { SessionEnvStore } from './session-env-store.ts'
 export type { TerminalEnvHook, TerminalEnvSource } from './terminal-env.ts'
 
 /** 插件模块名 (也是 Loader row id 去前缀后的写法). */
@@ -55,6 +58,9 @@ export class ShellEnvExecutor extends SandboxBashExecutor {
   readonly shellEnv: ShellEnvRouteHost
 
   private readonly store: ShellEnvStore
+
+  /** 每个会话一份临时 env, 只活在内存. */
+  readonly sessionEnv: SessionEnvStore
 
   /** 终端进程上的环境包装; 卸载插件时恢复 provider 的原方法. */
   private readonly terminalHook: TerminalEnvHook
@@ -82,13 +88,17 @@ export class ShellEnvExecutor extends SandboxBashExecutor {
       ctx.logger.warn(`dsh-load-shell-env: disabled with an unusable configuration, staying inert: ${message}`)
     }
     this.store.applyConfig(readShellEnvConfig(config))
+    this.sessionEnv = new SessionEnvStore()
+    // fork / subagent 创建时复制父会话当时已应用的文本; 没有 sessions 服务的组合
+    // (例如最小 e2e) 里这个事件不会出现, 注入本身不受影响.
+    watchSessionCreated(ctx, this.sessionEnv)
     // 终端 (界面内置终端与 agent 的 terminal 工具) 不走 ctx.shell, 只有包装 provider
     // 的 spawnTerminal 才能把注入层交给它们; 开关与注入层都在每次 spawn 时重读.
     this.terminalHook = installTerminalEnvHook(
       ctx.subprocess,
       {
         enabled: () => config.terminalEnv.get(),
-        injection: () => this.store.injectedEnv(),
+        injection: sessionId => this.injectedFor(sessionId),
       },
       { warn: message => { ctx.logger.warn(message) } },
     )
@@ -99,11 +109,16 @@ export class ShellEnvExecutor extends SandboxBashExecutor {
         terminal: { enabled: config.terminalEnv.get(), hooked: this.terminalHook.hooked },
       }),
       refresh: () => this.store.refresh('manual'),
+      sessionEnv: {
+        enabled: () => config.enabled.get(),
+        get: sessionId => this.sessionEnv.get(sessionId),
+        apply: (sessionId, text) => { this.sessionEnv.set(sessionId, text) },
+      },
     }
     // 配置保存走 volatile 更新 (不重挂载), 由 store 决定清空还是重读.
     ctx.on('loader/volatile-update', () => { this.syncConfig() })
     // webServer 是可选依赖: 没有它的组合 (headless 等) 里插件照常注入环境, 只是没有配置页路由.
-    // connection 是路由的认证依赖: 两条 exact 路由会抢在 /api 前缀之前命中, 所以认证由
+    // connection 是路由的认证依赖: exact 路由会抢在 /api 前缀之前命中, 所以认证由
     // handler 惰性调用它的 requestRejection 补上; 等它 provide 之后再挂路由.
     ctx.inject(['webServer', 'connection'], (webCtx) => {
       mountShellEnvRoutes(webCtx, this.shellEnv)
@@ -120,11 +135,24 @@ export class ShellEnvExecutor extends SandboxBashExecutor {
    */
   override resolve(request: ShellExecRequest): ShellExecSpec {
     const spec = super.resolve(request)
-    const injected = this.store.injectedEnv()
+    const injected = this.injectedFor(sessionIdFromEnv(request.dshEnv))
     if (Object.keys(injected).length === 0) return spec
     const env: Record<string, string | undefined> = { ...spec.env, ...injected }
     // tombstone (undefined) 由 subprocess seam 解释为"从子进程环境里删除该变量".
     return { ...spec, env: env as Record<string, string> }
+  }
+
+  /**
+   * 当前要注入的层: 总开关关掉时为空; 打开时是全局注入叠上该会话的 overlay.
+   * 没有会话 id 的调用 (测试, 非 agent 入口) 只拿到全局层.
+   */
+  private injectedFor(sessionId: string | undefined): Record<string, string | undefined> {
+    if (!this.config.enabled.get()) return {}
+    const global = this.store.injectedEnv()
+    if (sessionId === undefined) return global
+    const overlay = this.sessionEnv.entries(sessionId, this.store.expansionScope())
+    if (Object.keys(overlay).length === 0) return global
+    return { ...global, ...overlay }
   }
 
   /** 按最新配置同步一次: 关闭时清空, 打开时校验并重读. */
@@ -141,6 +169,24 @@ export class ShellEnvExecutor extends SandboxBashExecutor {
     }
     this.store.applyConfig(readShellEnvConfig(this.config))
   }
+}
+
+/**
+ * 监听会话创建, 把父会话当时已应用的临时 env 复制给子会话.
+ *
+ * 不把 `sessions` 写进 inject: 没有会话服务的组合里插件仍然要能当 `ctx.shell`.
+ * 事件名来自 `@deepseek-ai/dsh-session`, 这里只用 header 上的两个字段, 不 import 那个包.
+ */
+function watchSessionCreated(ctx: Context, store: SessionEnvStore): void {
+  type SessionCreated = { header: { id: string, parentSession?: string } }
+  const host = ctx as Context & {
+    on(event: 'session/created', listener: (session: SessionCreated) => void): () => void
+  }
+  host.on('session/created', (session) => {
+    const parent = session.header.parentSession
+    if (parent === undefined) return
+    store.copyFrom(parent, session.header.id)
+  })
 }
 
 export default ShellEnvExecutor

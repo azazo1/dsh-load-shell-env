@@ -71,6 +71,23 @@ describe('layerTerminalSpec', () => {
     expect(layered.env).toEqual({ PATH: '/injected' })
   })
 
+  it('把 spec.env.DSH_SESSION_ID 交给 injection, 没有时是 undefined', () => {
+    const seen: Array<string | undefined> = []
+    const source: TerminalEnvSource = {
+      enabled: () => true,
+      injection: (sessionId) => {
+        seen.push(sessionId)
+        return sessionId === 'agent-1' ? { MARK: 'session' } : { MARK: 'global' }
+      },
+    }
+    expect(layerTerminalSpec(specOf({ env: { DSH_SESSION_ID: 'agent-1' } }), source).env).toEqual({
+      DSH_SESSION_ID: 'agent-1',
+      MARK: 'session',
+    })
+    expect(layerTerminalSpec(specOf(), source).env).toEqual({ MARK: 'global' })
+    expect(seen).toEqual(['agent-1', undefined])
+  })
+
   it('tombstone (自定义 env 的 KEY=) 不进入终端 spec', () => {
     const layered = layerTerminalSpec(
       specOf({ env: { TERM: 'xterm-256color' } }),

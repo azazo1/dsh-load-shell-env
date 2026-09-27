@@ -25,7 +25,8 @@
     ],
     "routes": [
       { "kind": "exact", "path": "/api/plugins/dsh-load-shell-env/status" },
-      { "kind": "exact", "path": "/api/plugins/dsh-load-shell-env/refresh" }
+      { "kind": "exact", "path": "/api/plugins/dsh-load-shell-env/refresh" },
+      { "kind": "exact", "path": "/api/plugins/dsh-load-shell-env/session-env" }
     ]
   }
 }

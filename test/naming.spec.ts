@@ -8,7 +8,7 @@
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
-import { ENTRY_ID, PACKAGE_NAME, REFRESH_PATH, STATUS_PATH } from '../src/constants.ts'
+import { ENTRY_ID, PACKAGE_NAME, REFRESH_PATH, SESSION_ENV_PATH, STATUS_PATH } from '../src/constants.ts'
 import { name as moduleName } from '../src/index.ts'
 
 /** 读仓库根下的一个文件. */
@@ -57,6 +57,7 @@ describe('公开标识符', () => {
     expect(naming.names.routes).toEqual([
       { kind: 'exact', path: STATUS_PATH },
       { kind: 'exact', path: REFRESH_PATH },
+      { kind: 'exact', path: SESSION_ENV_PATH },
     ])
   })
 
@@ -69,6 +70,7 @@ describe('公开标识符', () => {
     expect(manifest.dsh.bundle.patch).toBe('./cordis.patch.yml')
     expect(manifest.dsh.client.platform).toBe('web')
     expect(manifest.dsh.client.inject).toContain('@deepseek-ai/dsh-client-ui-primitives')
+    expect(manifest.dsh.client.inject).toContain('@deepseek-ai/dsh-client-ui-conversation')
     expect(manifest.files).toContain('lib')
   })
 

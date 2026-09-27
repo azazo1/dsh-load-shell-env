@@ -7,7 +7,7 @@
  * @module dsh-load-shell-env/custom-env
  */
 
-import { ENV_NAME_PATTERN } from './constants.ts'
+import { DSH_ENV_PREFIX, ENV_NAME_PATTERN } from './constants.ts'
 
 /** 一条解析后的赋值 (值尚未展开). */
 export interface CustomEnvAssignment {
@@ -135,6 +135,24 @@ export function expandVariables(value: string, scope: Readonly<Record<string, st
     result += char
   }
   return result
+}
+
+/**
+ * 会话临时 env / 自定义 env 文本的问题描述; 没问题时是 undefined.
+ * 空文本视为合法 (表示这一层什么都不做).
+ * @param text - `.env` 风格的多行文本.
+ */
+export function envTextProblem(text: string): string | undefined {
+  try {
+    for (const assignment of parseCustomEnv(text)) {
+      if (assignment.name.startsWith(DSH_ENV_PREFIX)) {
+        return `"${assignment.name}" is reserved for the harness (DSH_* facts come from the dshEnv layer)`
+      }
+    }
+  } catch (error: unknown) {
+    return error instanceof Error ? error.message : String(error)
+  }
+  return undefined
 }
 
 /** 去掉值两侧成对的引号. */

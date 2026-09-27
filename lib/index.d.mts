@@ -119,12 +119,57 @@ interface ShellEnvStatus {
 }
 //#endregion
 //#region src/routes.d.ts
+/** 会话临时 env 的读写面. */
+interface SessionEnvRouteHost {
+  /** 插件总开关的当前值. */
+  enabled(): boolean;
+  /** 读已应用的源文本; 没有就是空串. */
+  get(sessionId: string): string;
+  /**
+   * 应用一份源文本. 非法文本抛 {@link CustomEnvError} 或 {@link ShellEnvConfigError}.
+   */
+  apply(sessionId: string, text: string): void;
+}
 /** 路由要读的状态面. */
 interface ShellEnvRouteHost {
   /** 读当前状态 (无副作用). */
   status(): ShellEnvStatus;
   /** 手动重读一次并返回最新状态. */
   refresh(): Promise<ShellEnvStatus>;
+  /** 当前会话临时 env. */
+  sessionEnv: SessionEnvRouteHost;
+}
+//#endregion
+//#region src/session-env-store.d.ts
+/**
+ * 按会话 id 保存已应用的 `.env` 文本.
+ */
+export declare class SessionEnvStore {
+  private readonly texts;
+  /**
+   * 读已应用的源文本; 从未应用过返回空串.
+   * @param sessionId - 会话 id.
+   */
+  get(sessionId: string): string;
+  /**
+   * 应用一份文本. 空文本表示去掉这一层. 非法文本抛错, 不改动已有条目.
+   * @param sessionId - 会话 id.
+   * @param text - `.env` 风格源文本.
+   */
+  set(sessionId: string, text: string): void;
+  /**
+   * 在子会话创建时复制父会话当时已应用的文本. 子会话已有自己的条目时不动;
+   * 父会话没有应用过则子会话保持空白.
+   * @param parentId - 父会话 id.
+   * @param childId - 子会话 id.
+   */
+  copyFrom(parentId: string, childId: string): void;
+  /**
+   * 把该会话的 overlay 展开成注入条目. 没有文本时返回空对象.
+   * @param sessionId - 会话 id.
+   * @param base - 展开时看到的环境 (继承 + 全局注入层).
+   */
+  entries(sessionId: string, base: Readonly<Record<string, string | undefined>>): Record<string, string | undefined>;
 }
 //#endregion
 //#region src/constants.d.ts
@@ -143,6 +188,26 @@ export declare const PLUGIN_NAME = "load-shell-env";
 export declare const STATUS_PATH = "/api/plugins/dsh-load-shell-env/status";
 /** 手动刷新路由 (exact). */
 export declare const REFRESH_PATH = "/api/plugins/dsh-load-shell-env/refresh";
+/** 当前会话临时 env 的读写路由 (exact, GET 读已应用文本, PUT 应用). */
+export declare const SESSION_ENV_PATH = "/api/plugins/dsh-load-shell-env/session-env";
+//#endregion
+//#region src/shared/session-env.d.ts
+/**
+ * 会话临时 env 的 HTTP 契约 (纯数据, 无 import).
+ *
+ * GET/PUT 都会返回 user 写过的源文本 (不是展开后的值). 这一层只活在 Host 内存,
+ * 不落盘; 路由把文本交给编辑器, 所以和 status API 不同, 这里会回传值.
+ * @module dsh-load-shell-env/shared/session-env
+ */
+/** 一条会话临时 env 的往返文档. */
+interface SessionEnvDocument {
+  /** 这条 overlay 绑定的会话 id. */
+  sessionId: string;
+  /** 已应用的 `.env` 源文本; 没有应用过就是空串. */
+  text: string;
+  /** 插件总开关的当前值; tab 用来提示 "现在不会注入". */
+  enabled: boolean;
+}
 //#endregion
 //#region src/pipeline.d.ts
 /** 流水线里的一级 (只含启用的级). */
@@ -219,8 +284,11 @@ type ShellEnvTrigger = 'boot' | 'config' | 'manual';
 interface TerminalEnvSource {
   /** 终端继承开关的当前值. */
   enabled(): boolean;
-  /** 当前注入层; 值为 `undefined` 的条目是命令侧的删除语义 (见模块注释). */
-  injection(): Record<string, string | undefined>;
+  /**
+   * 当前注入层 (含该会话的临时 overlay); 值为 `undefined` 的条目是命令侧的删除语义
+   * (见模块注释). `sessionId` 来自 `spec.env.DSH_SESSION_ID`, 没有时只返回全局层.
+   */
+  injection(sessionId?: string): Record<string, string | undefined>;
 }
 /** 一个已安装的终端环境包装. */
 interface TerminalEnvHook {
@@ -249,6 +317,8 @@ export declare class ShellEnvExecutor extends SandboxBashExecutor {
    */
   readonly shellEnv: ShellEnvRouteHost;
   private readonly store;
+  /** 每个会话一份临时 env, 只活在内存. */
+  readonly sessionEnv: SessionEnvStore;
   /** 终端进程上的环境包装; 卸载插件时恢复 provider 的原方法. */
   private readonly terminalHook;
   /**
@@ -265,9 +335,14 @@ export declare class ShellEnvExecutor extends SandboxBashExecutor {
    * @returns 合并了环境层的执行规格.
    */
   resolve(request: ShellExecRequest): ShellExecSpec;
+  /**
+   * 当前要注入的层: 总开关关掉时为空; 打开时是全局注入叠上该会话的 overlay.
+   * 没有会话 id 的调用 (测试, 非 agent 入口) 只拿到全局层.
+   */
+  private injectedFor;
   /** 按最新配置同步一次: 关闭时清空, 打开时校验并重读. */
   private syncConfig;
 }
 //#endregion
-export { type ShellEnvConfig, ShellEnvExecutor as default, type ShellEnvFailure, type ShellEnvPhase, type ShellEnvReadConfig, type ShellEnvStatus, type ShellEnvStoreOptions, type ShellEnvTerminalStatus, type ShellEnvTrigger, type StageConfig, type TerminalEnvHook, type TerminalEnvSource };
+export { type SessionEnvDocument, type ShellEnvConfig, ShellEnvExecutor as default, type ShellEnvFailure, type ShellEnvPhase, type ShellEnvReadConfig, type ShellEnvStatus, type ShellEnvStoreOptions, type ShellEnvTerminalStatus, type ShellEnvTrigger, type StageConfig, type TerminalEnvHook, type TerminalEnvSource };
 //# sourceMappingURL=index.d.mts.map

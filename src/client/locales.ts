@@ -68,6 +68,16 @@ export type ShellEnvLocaleKey =
   | 'formSaveFailed'
   | 'save'
   | 'saving'
+  | 'viewEnv'
+  | 'viewEnvHint'
+  | 'viewEnvDisabled'
+  | 'viewEnvPlaceholder'
+  | 'viewEnvInvalid'
+  | 'viewEnvRequestFailed'
+  | 'viewEnvApply'
+  | 'viewEnvApplying'
+  | 'viewEnvDiscard'
+  | 'viewEnvClear'
 
 declare module '@deepseek-ai/dsh-client-ui-slots' {
   interface LocaleNamespaceMap {
@@ -136,6 +146,16 @@ export const zh: Record<ShellEnvLocaleKey, string> = {
   formSaveFailed: '本部署没有接受这些值, 已保留供你修改.',
   save: '保存',
   saving: '保存中...',
+  viewEnv: '环境',
+  viewEnvHint: '只对当前会话生效, 不落盘. 语法与插件页的自定义 env 相同: 每行 KEY=VALUE, 支持 $VAR / ${VAR}, KEY= 表示删除. 点应用后才注入; 总开关关掉时这里仍能改, 但命令不会带上.',
+  viewEnvDisabled: '插件总开关当前是关的, 这份临时 env 不会注入命令或终端.',
+  viewEnvPlaceholder: 'PATH=$PATH:$HOME/.local/bin',
+  viewEnvInvalid: '临时 env 不合法: {message}',
+  viewEnvRequestFailed: '没有应用到 Host: {message}',
+  viewEnvApply: '应用',
+  viewEnvApplying: '应用中...',
+  viewEnvDiscard: '放弃',
+  viewEnvClear: '清空',
 }
 
 /** 英文文案. */
@@ -198,4 +218,14 @@ export const en: Record<ShellEnvLocaleKey, string> = {
   formSaveFailed: 'This deployment did not accept these values; they are kept for you to fix.',
   save: 'Save',
   saving: 'Saving...',
+  viewEnv: 'Environment',
+  viewEnvHint: 'Applies to this session only and is never written to disk. Same syntax as the plugin-page custom env: one KEY=VALUE per line, $VAR / ${VAR} expansion, KEY= to delete. Nothing is injected until you apply; with the master switch off you can still edit, but commands will not receive this layer.',
+  viewEnvDisabled: 'The plugin master switch is off, so this session overlay will not be injected into commands or terminals.',
+  viewEnvPlaceholder: 'PATH=$PATH:$HOME/.local/bin',
+  viewEnvInvalid: 'Session env is not usable: {message}',
+  viewEnvRequestFailed: 'Could not apply on the host: {message}',
+  viewEnvApply: 'Apply',
+  viewEnvApplying: 'Applying...',
+  viewEnvDiscard: 'Discard',
+  viewEnvClear: 'Clear',
 }

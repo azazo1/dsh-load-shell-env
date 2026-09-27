@@ -28,8 +28,11 @@ import type { SubprocessTerminalHandle, SubprocessTerminalSpawnSpec } from '@dee
 export interface TerminalEnvSource {
   /** 终端继承开关的当前值. */
   enabled(): boolean
-  /** 当前注入层; 值为 `undefined` 的条目是命令侧的删除语义 (见模块注释). */
-  injection(): Record<string, string | undefined>
+  /**
+   * 当前注入层 (含该会话的临时 overlay); 值为 `undefined` 的条目是命令侧的删除语义
+   * (见模块注释). `sessionId` 来自 `spec.env.DSH_SESSION_ID`, 没有时只返回全局层.
+   */
+  injection(sessionId?: string): Record<string, string | undefined>
 }
 
 /** 包装用的日志面; 只用到告警. */
@@ -65,7 +68,8 @@ export function layerTerminalSpec(
 ): SubprocessTerminalSpawnSpec {
   if (!source.enabled()) return spec
   const overlay: Record<string, string> = {}
-  for (const [name, value] of Object.entries(source.injection())) {
+  const sessionId = spec.env?.DSH_SESSION_ID
+  for (const [name, value] of Object.entries(source.injection(sessionId))) {
     if (value !== undefined) overlay[name] = value
   }
   if (Object.keys(overlay).length === 0) return spec
