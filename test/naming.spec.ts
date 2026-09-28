@@ -79,7 +79,7 @@ describe('公开标识符', () => {
     const dshPeers = Object.entries(manifest.peerDependencies).filter(([name]) => name.startsWith('@deepseek-ai/dsh-'))
     expect(dshPeers.length).toBeGreaterThan(0)
     for (const [name, range] of dshPeers) {
-      expect(range, name).toMatch(/^>=0\.1\.7-rc\.2 <0\.2\.0$/)
+      expect(range, name).toMatch(/^>=0\.2\.0-rc\.1 <0\.3\.0$/)
       expect(manifest.devDependencies[name], name).toBe(range)
     }
   })
