@@ -45,6 +45,8 @@ async function boot(options: {
   workspaces.push(workspace)
   const context = new Context()
   await context.plugin(LocalSandboxProvider, {})
+  // 本组合不创建持久化会话, 只提供投影注册需要的 sessionData 句柄.
+  context.provide('sessionData', { register: () => Object.assign(() => {}, { stateOf: () => null }) })
   await context.plugin(SessionProjectionRegistry)
   await context.plugin(SandboxPolicyService, { mode: options.mode, workspaceRoot: workspace })
   await context.plugin(LocalSubprocessRuntime)
@@ -157,6 +159,21 @@ describe('真实组合里的 ShellEnvExecutor', () => {
       command: 'printf \'%s|%s\' "${LSE_MARK-unset}" "${LSE_EXTRA-unset}"',
     }))
     expect(without.stdout.text).toBe('global|unset')
+  })
+
+  it('子会话继承创建时的环境, 后台任务保留入队时的快照', async () => {
+    const { ctx: context, shell } = await boot({
+      mode: 'danger-full-access', config: { enabled: true, customEnv: 'LSE_MARK=global' },
+    })
+    shell.sessionEnv.set('parent', 'LSE_MARK=first')
+    context.emit('session/created', { id: 'child', header: { parentSession: 'parent' } } as never)
+    shell.sessionEnv.set('parent', 'LSE_MARK=second')
+    const command = 'printf "%s" "$LSE_MARK"'
+    const queued = shell.resolve({ command, onExpiry: 'none', dshEnv: { DSH_SESSION_ID: 'child' } })
+    shell.sessionEnv.set('child', 'LSE_MARK=third')
+    expect((await run(shell, queued)).stdout.text).toBe('first')
+    expect((await run(shell, shell.resolve({ command, dshEnv: { DSH_SESSION_ID: 'child' } }))).stdout.text).toBe('third')
+    expect((await run(shell, shell.resolve({ command, env: { DSH_SESSION_ID: 'child' } }))).stdout.text).toBe('global')
   })
 
   it('终端进程继承同一份注入层 (真实 PTY)', async (testContext) => {

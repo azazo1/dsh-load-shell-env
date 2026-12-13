@@ -4,13 +4,12 @@
  * 这是插件最脆的一处集成点: patch 匹配不到只会"跳过并告警", 于是我们会和内置的
  * `bash-sandbox` 或 `pwsh-sandbox` 抢同一个 `ctx.shell` 服务, 结果是 Host 启动失败;
  * 而 `!!js` 写坏会被当成普通字符串 (恒真), 插件在任何平台都不生效. 所以这里用
- * dsh 自己的 patch 实现 (Include 的 entryListSchema + applyEntryPatches) 跑一遍.
+ * dsh 自己的 patch 实现 (Include 的 parseEntryYaml + applyEntryPatches) 跑一遍.
  */
 
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import { applyEntryPatches, entryListSchema } from '@deepseek-ai/cordis-plugin-include'
-import * as yaml from 'js-yaml'
+import { applyEntryPatches, parseEntryYaml, type PatchOptions } from '@deepseek-ai/cordis-plugin-include'
 import { describe, expect, it } from 'vitest'
 import { ENTRY_ID, PACKAGE_NAME } from '../src/constants.ts'
 
@@ -27,17 +26,17 @@ function baseEntries() {
 /** 读并解析本包的 bundle patch. */
 function loadPatch(): Record<string, unknown>[] {
   const text = readFileSync(fileURLToPath(new URL('../cordis.patch.yml', import.meta.url)), 'utf8')
-  return yaml.load(text, { schema: entryListSchema }) as Record<string, unknown>[]
+  return parseEntryYaml(text) as Record<string, unknown>[]
 }
 
 /** 用 dsh 的 patch 语义把我们的 patch 叠到入口表上. */
 function apply(): { entries: Record<string, any>[], warnings: string[] } {
   const warnings: string[] = []
   const entries = applyEntryPatches(
-    baseEntries() as never[],
-    loadPatch() as never[],
+    baseEntries(),
+    loadPatch() as PatchOptions[],
     (message, ...args) => { warnings.push([message, ...args].join(' ')) },
-  ) as unknown as Record<string, any>[]
+  ).data
   return { entries, warnings }
 }
 

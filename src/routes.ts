@@ -1,11 +1,8 @@
 /**
  * 配置页与会话临时 env 用到的 exact 路由.
  *
- * 路径挂在 `/api/plugins/...` 下, 但路由匹配是"先全表精确匹配, 再最长前缀, 最后
- * fallback", 所以这些路径会先于 connection 注册的 `/api` 前缀路由命中. 认证因此不靠
- * 前缀路由顺带覆盖, 而是由 handler 自己向 connection 服务要一次裁决
- * (`requestRejection`): 同一套 Host/Origin 栅栏 (挡 DNS rebinding) 与浏览器会话
- * cookie 认证, 与 `/api` 前缀下的请求完全一致. 栅栏之外剩下的检查只是防误触:
+ * 精确匹配优先于 `/api` 前缀. 由 webServer 执行身份验证, 再按共享 API 的
+ * exact 路由规则只允许 owner 访问. 其余检查用于防误触:
  * 自定义头, Content-Type, 请求体上限, 单飞幂等.
  *
  * status / refresh 仍然不返回任何环境值; session-env 会回传 user 写过的源文本,
@@ -15,7 +12,7 @@
 
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Context } from '@deepseek-ai/cordis'
-import type {} from '@deepseek-ai/dsh-host-webserver'
+import type { WebRoute } from '@deepseek-ai/dsh-host-webserver'
 import {
   MAX_REQUEST_BODY_BYTES, MAX_SESSION_ENV_BODY_BYTES, REFRESH_HEADER, REFRESH_PATH,
   SESSION_ENV_PATH, STATUS_PATH,
@@ -26,40 +23,16 @@ import { isSessionId } from './session-env-store.ts'
 import type { SessionEnvDocument } from './shared/session-env.ts'
 import type { ShellEnvStatus } from './shared/status.ts'
 
-/**
- * 认证栅栏的最小结构类型: connection 服务由 client-connection 插件提供,
- * 本包是独立发布的, 不 import 它的内部类型.
- */
-type ConnectionHandle = { requestRejection(request: { headers: unknown }): 401 | 403 | undefined }
-
-/**
- * 取当前请求的认证栅栏.
- *
- * 必须每次请求惰性读取: 本插件的 apply 早于 connection 服务 provide, 在挂载时取一次
- * 再缓存会永久拿到 undefined, 认证就被静默跳过了.
- */
-function connectionOf(ctx: Context): ConnectionHandle | undefined {
-  return ctx.get('connection') as ConnectionHandle | undefined
-}
-
-/**
- * 过一遍 dsh 的 Host/Origin 栅栏与浏览器会话认证.
- * @param ctx - 路由所在的作用域上下文.
- * @param req - 待裁决的请求.
- * @param res - 被拒绝时由这里写响应.
- * @returns true 表示请求已被拒绝 (响应已写好), 调用方直接返回.
- */
-function rejected(ctx: Context, req: IncomingMessage, res: ServerResponse): boolean {
-  const connection = connectionOf(ctx)
-  if (connection === undefined) {
-    // fail closed: 认证服务缺席时既不服务也不放行未认证的请求.
-    sendEmpty(res, 503)
-    return true
+/** 环境文本仅限 owner, 即便另一个 Peer 已通过认证也不可读取. */
+function ownerRoute(path: string, handler: WebRoute['handler']): WebRoute {
+  return {
+    kind: 'exact', path, auth: 'required',
+    handler(req, res, peer) {
+      if (peer === undefined) return sendEmpty(res, 503)
+      if (peer.principal.kind !== 'owner') return sendEmpty(res, 403)
+      return handler(req, res, peer)
+    },
   }
-  const rejection = connection.requestRejection(req)
-  if (rejection === undefined) return false
-  sendEmpty(res, rejection)
-  return true
 }
 
 /** 会话临时 env 的读写面. */
@@ -90,31 +63,13 @@ export interface ShellEnvRouteHost {
  * @param host - 状态与刷新入口.
  */
 export function mountShellEnvRoutes(ctx: Context, host: ShellEnvRouteHost): void {
-  ctx.effect(() => ctx.webServer.register({
-    kind: 'exact',
-    path: STATUS_PATH,
-    handler: (req, res) => {
-      if (rejected(ctx, req, res)) return
-      handleStatus(req, res, host)
-    },
-  }), 'dsh-load-shell-env: status route')
-  ctx.effect(() => ctx.webServer.register({
-    kind: 'exact',
-    path: REFRESH_PATH,
-    // 把 promise 交回给 webServer, 让它按同一套 per-request 失败处理 (额外的 throw 也由这里兜住).
-    handler: (req, res) => {
-      if (rejected(ctx, req, res)) return
-      return handleRefresh(req, res, host)
-    },
-  }), 'dsh-load-shell-env: refresh route')
-  ctx.effect(() => ctx.webServer.register({
-    kind: 'exact',
-    path: SESSION_ENV_PATH,
-    handler: (req, res) => {
-      if (rejected(ctx, req, res)) return
-      return handleSessionEnv(req, res, host.sessionEnv)
-    },
-  }), 'dsh-load-shell-env: session env route')
+  for (const route of [
+    ownerRoute(STATUS_PATH, (req, res) => handleStatus(req, res, host)),
+    ownerRoute(REFRESH_PATH, (req, res) => handleRefresh(req, res, host)),
+    ownerRoute(SESSION_ENV_PATH, (req, res) => handleSessionEnv(req, res, host.sessionEnv)),
+  ]) {
+    ctx.effect(() => ctx.webServer.register(route), `dsh-load-shell-env: ${route.path}`)
+  }
 }
 
 /** GET 状态: 只返回阶段, 时间, 变量名与失败摘要, 不含任何变量值. */

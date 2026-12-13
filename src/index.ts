@@ -23,7 +23,8 @@ import { Config, validateShellEnvConfig, type ShellEnvConfig } from './config.ts
 import { PLUGIN_NAME } from './constants.ts'
 import { readShellEnvConfig } from './read-config.ts'
 import { mountShellEnvRoutes, type ShellEnvRouteHost } from './routes.ts'
-import { SessionEnvStore, sessionIdFromEnv } from './session-env-store.ts'
+import { SessionEnvStore } from './session-env-store.ts'
+import { ExecutionEnvironment } from './execution/environment.ts'
 import { ShellEnvStore } from './shell-env-store.ts'
 import { installTerminalEnvHook, type TerminalEnvHook } from './terminal-env.ts'
 
@@ -58,6 +59,7 @@ export class ShellEnvExecutor extends SandboxBashExecutor {
   readonly shellEnv: ShellEnvRouteHost
 
   private readonly store: ShellEnvStore
+  private readonly environment: ExecutionEnvironment
 
   /** 每个会话一份临时 env, 只活在内存. */
   readonly sessionEnv: SessionEnvStore
@@ -89,6 +91,7 @@ export class ShellEnvExecutor extends SandboxBashExecutor {
     }
     this.store.applyConfig(readShellEnvConfig(config))
     this.sessionEnv = new SessionEnvStore()
+    this.environment = new ExecutionEnvironment(config, this.store, this.sessionEnv)
     // fork / subagent 创建时复制父会话当时已应用的文本; 没有 sessions 服务的组合
     // (例如最小 e2e) 里这个事件不会出现, 注入本身不受影响.
     watchSessionCreated(ctx, this.sessionEnv)
@@ -96,10 +99,7 @@ export class ShellEnvExecutor extends SandboxBashExecutor {
     // 的 spawnTerminal 才能把注入层交给它们; 开关与注入层都在每次 spawn 时重读.
     this.terminalHook = installTerminalEnvHook(
       ctx.subprocess,
-      {
-        enabled: () => config.terminalEnv.get(),
-        injection: sessionId => this.injectedFor(sessionId),
-      },
+      this.environment,
       { warn: message => { ctx.logger.warn(message) } },
     )
     ctx.effect(() => () => { this.terminalHook.dispose() }, 'dsh-load-shell-env: terminal env hook')
@@ -118,8 +118,7 @@ export class ShellEnvExecutor extends SandboxBashExecutor {
     // 配置保存走 volatile 更新 (不重挂载), 由 store 决定清空还是重读.
     ctx.on('loader/volatile-update', () => { this.syncConfig() })
     // webServer 是可选依赖: 没有它的组合 (headless 等) 里插件照常注入环境, 只是没有配置页路由.
-    // connection 是路由的认证依赖: exact 路由会抢在 /api 前缀之前命中, 所以认证由
-    // handler 惰性调用它的 requestRejection 补上; 等它 provide 之后再挂路由.
+    // 等认证服务就绪再挂路由, 由 WebServer 校验身份并传入 Peer.
     ctx.inject(['webServer', 'connection'], (webCtx) => {
       mountShellEnvRoutes(webCtx, this.shellEnv)
     })
@@ -134,25 +133,7 @@ export class ShellEnvExecutor extends SandboxBashExecutor {
    * @returns 合并了环境层的执行规格.
    */
   override resolve(request: ShellExecRequest): ShellExecSpec {
-    const spec = super.resolve(request)
-    const injected = this.injectedFor(sessionIdFromEnv(request.dshEnv))
-    if (Object.keys(injected).length === 0) return spec
-    const env: Record<string, string | undefined> = { ...spec.env, ...injected }
-    // tombstone (undefined) 由 subprocess seam 解释为"从子进程环境里删除该变量".
-    return { ...spec, env: env as Record<string, string> }
-  }
-
-  /**
-   * 当前要注入的层: 总开关关掉时为空; 打开时是全局注入叠上该会话的 overlay.
-   * 没有会话 id 的调用 (测试, 非 agent 入口) 只拿到全局层.
-   */
-  private injectedFor(sessionId: string | undefined): Record<string, string | undefined> {
-    if (!this.config.enabled.get()) return {}
-    const global = this.store.injectedEnv()
-    if (sessionId === undefined) return global
-    const overlay = this.sessionEnv.entries(sessionId, this.store.expansionScope())
-    if (Object.keys(overlay).length === 0) return global
-    return { ...global, ...overlay }
+    return this.environment.command(super.resolve(request))
   }
 
   /** 按最新配置同步一次: 关闭时清空, 打开时校验并重读. */
@@ -178,14 +159,10 @@ export class ShellEnvExecutor extends SandboxBashExecutor {
  * 事件名来自 `@deepseek-ai/dsh-session`, 这里只用 header 上的两个字段, 不 import 那个包.
  */
 function watchSessionCreated(ctx: Context, store: SessionEnvStore): void {
-  type SessionCreated = { header: { id: string, parentSession?: string } }
-  const host = ctx as Context & {
-    on(event: 'session/created', listener: (session: SessionCreated) => void): () => void
-  }
-  host.on('session/created', (session) => {
+  ctx.on('session/created', (session) => {
     const parent = session.header.parentSession
     if (parent === undefined) return
-    store.copyFrom(parent, session.header.id)
+    store.copyFrom(parent, session.id)
   })
 }
 

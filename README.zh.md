@@ -162,10 +162,9 @@ DROP=
 `spawnTerminal`, 把同一份注入层 (含 `spec.env` 带了 `DSH_SESSION_ID` 时的会话 overlay)
 合并进每次终端 spawn 的 `spec.env`, 卸载时恢复原方法. 已经在跑的 PTY 不会吃到后来的 overlay 改动.
 
-合并顺序与命令侧一致: 注入层压过终端自己设置的变量. 所以**不要把终端协议变量写进导入名单
-或自定义 env**:
+普通变量按命令侧顺序合并. 已由后端设置的终端协议变量和 `HISTFILE` 保留原值:
 
-| 不要注入 | 后果 |
+| 变量 | 保留原因 |
 | --- | --- |
 | `PROMPT_COMMAND` | `terminal-bash` 靠它判断命令是否结束, 被盖掉之后 terminal 工具会一直等不到提示符 |
 | `PS1`, `TERM` | 提示符与终端类型, 改了会让输出渲染与就绪检测错乱 |

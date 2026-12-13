@@ -1,4 +1,5 @@
 import type { Context } from '@deepseek-ai/cordis'
+import type { WebRoute } from '@deepseek-ai/dsh-host-webserver'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { describe, expect, it, vi } from 'vitest'
 import { ShellEnvConfigError } from '../src/config.ts'
@@ -14,31 +15,26 @@ interface Route {
   handler: (req: IncomingMessage, res: ServerResponse) => void | Promise<void>
 }
 
-/**
- * 造一个只带 effect, webServer 与 connection 的宿主上下文.
- * @param rejection - connection 的裁决结果; undefined 表示放行, null 表示没有 connection 服务.
- */
-function fakeContext(rejection: 401 | 403 | undefined | null = undefined): {
+/** 模拟 WebServer 鉴权后传入的 Peer. */
+function fakeContext(kind: 'owner' | 'guest' | null = 'owner'): {
   ctx: Context
   routes: Map<string, Route>
-  rejections: () => number
 } {
   const routes = new Map<string, Route>()
-  const requestRejection = vi.fn((): 401 | 403 | undefined => (rejection === null ? undefined : rejection))
+  const peer = kind === null ? undefined : { principal: { kind } } as Parameters<WebRoute['handler']>[2]
   const ctx = {
     effect: (register: () => unknown) => { register(); return () => {} },
     webServer: {
-      register: (route: Route) => {
+      register: (route: WebRoute) => {
+        expect(route.auth).toBe('required')
         const key = `${route.kind}:${route.path}`
         if (routes.has(key)) throw new Error(`duplicate route ${key}`)
-        routes.set(key, route)
+        routes.set(key, { ...route, handler: (req, res) => route.handler(req, res, peer) })
         return () => { routes.delete(key) }
       },
     },
-    // 惰性 get: 被测代码每次请求都会问一次, 缓存与否都能在这里看出来.
-    get: (name: string) => (name === 'connection' && rejection !== null ? { requestRejection } : undefined),
   }
-  return { ctx: ctx as unknown as Context, routes, rejections: () => requestRejection.mock.calls.length }
+  return { ctx: ctx as unknown as Context, routes }
 }
 
 /** 只实现被测代码用到的那几个成员的假请求. */
@@ -165,32 +161,17 @@ describe('mountShellEnvRoutes', () => {
     expect(refreshes()).toBe(1)
   })
 
-  it('认证拒绝时两条路由都按裁决的状态码结束, 且不触发读取', async () => {
-    for (const rejection of [401, 403] as const) {
-      const { ctx, routes, rejections } = fakeContext(rejection)
-      const { host, refreshes } = fakeHost()
-      mountShellEnvRoutes(ctx, host)
-      const status = await call(routes.get(`exact:${STATUS_PATH}`)!, 'GET')
-      expect(status.status).toBe(rejection)
-      const refreshHeaders = { 'content-type': 'application/json', [REFRESH_HEADER]: '1' }
-      const refresh = await call(routes.get(`exact:${REFRESH_PATH}`)!, 'POST', refreshHeaders, '{}')
-      expect(refresh.status).toBe(rejection)
-      const sessionEnv = await call(routes.get(`exact:${SESSION_ENV_PATH}`)!, 'GET', {}, '', `${SESSION_ENV_PATH}?session=agent-1`)
-      expect(sessionEnv.status).toBe(rejection)
-      // 每个请求都重新取一次服务 (惰性), 而不是挂载时缓存一次.
-      expect(rejections()).toBe(3)
-      expect(refreshes()).toBe(0)
-    }
-  })
-
-  it('取不到 connection 服务时 fail closed (503), 不静默放行', async () => {
-    const { ctx, routes } = fakeContext(null)
+  it.each([['guest', 403], [null, 503]] as const)('Peer 为 %s 时拒绝读写和刷新', async (kind, code) => {
+    const { ctx, routes } = fakeContext(kind)
     const { host, refreshes } = fakeHost()
     mountShellEnvRoutes(ctx, host)
-    expect((await call(routes.get(`exact:${STATUS_PATH}`)!, 'GET')).status).toBe(503)
+    expect((await call(routes.get(`exact:${STATUS_PATH}`)!, 'GET')).status).toBe(code)
     const headers = { 'content-type': 'application/json', [REFRESH_HEADER]: '1' }
-    expect((await call(routes.get(`exact:${REFRESH_PATH}`)!, 'POST', headers, '{}')).status).toBe(503)
-    expect((await call(routes.get(`exact:${SESSION_ENV_PATH}`)!, 'GET')).status).toBe(503)
+    expect((await call(routes.get(`exact:${REFRESH_PATH}`)!, 'POST', headers, '{}')).status).toBe(code)
+    const route = routes.get(`exact:${SESSION_ENV_PATH}`)!
+    expect((await call(route, 'GET', {}, '', `${SESSION_ENV_PATH}?session=agent-1`)).status).toBe(code)
+    expect((await call(route, 'PUT', headers, '{"sessionId":"agent-1","text":"A=1"}')).status).toBe(code)
+    expect(host.sessionEnv.get('agent-1')).toBe('')
     expect(refreshes()).toBe(0)
   })
 

@@ -317,6 +317,7 @@ export declare class ShellEnvExecutor extends SandboxBashExecutor {
    */
   readonly shellEnv: ShellEnvRouteHost;
   private readonly store;
+  private readonly environment;
   /** 每个会话一份临时 env, 只活在内存. */
   readonly sessionEnv: SessionEnvStore;
   /** 终端进程上的环境包装; 卸载插件时恢复 provider 的原方法. */
@@ -335,11 +336,6 @@ export declare class ShellEnvExecutor extends SandboxBashExecutor {
    * @returns 合并了环境层的执行规格.
    */
   resolve(request: ShellExecRequest): ShellExecSpec;
-  /**
-   * 当前要注入的层: 总开关关掉时为空; 打开时是全局注入叠上该会话的 overlay.
-   * 没有会话 id 的调用 (测试, 非 agent 入口) 只拿到全局层.
-   */
-  private injectedFor;
   /** 按最新配置同步一次: 关闭时清空, 打开时校验并重读. */
   private syncConfig;
 }

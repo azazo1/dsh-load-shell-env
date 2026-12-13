@@ -26,6 +26,7 @@ interface PackageManifest {
   main: string
   exports: Record<string, string>
   files: string[]
+  engines: { dsh: string }
   dsh: { bundle: { patch: string }, client: { platform: string, inject: string[] } }
   peerDependencies: Record<string, string>
   devDependencies: Record<string, string>
@@ -79,8 +80,8 @@ describe('公开标识符', () => {
     const dshPeers = Object.entries(manifest.peerDependencies).filter(([name]) => name.startsWith('@deepseek-ai/dsh-'))
     expect(dshPeers.length).toBeGreaterThan(0)
     for (const [name, range] of dshPeers) {
-      expect(range, name).toMatch(/^>=0\.2\.0-rc\.1 <0\.3\.0$/)
-      expect(manifest.devDependencies[name], name).toBe(range)
+      expect(range, name).toBe(manifest.engines.dsh)
+      expect(range, name).toBe(`^${manifest.devDependencies[name]}`)
     }
   })
 })

@@ -205,10 +205,10 @@ layer (including the session overlay when `spec.env` carries `DSH_SESSION_ID`) i
 terminal spawn's `spec.env`, and restores the original method on unload. Running PTYs do
 not pick up later overlay edits.
 
-The merge order matches the command side: the injection layer wins over what a terminal sets
-for itself. So keep terminal-protocol variables out of the import list and the custom env:
+Ordinary variables follow the command merge order. The plugin preserves `HISTFILE` and
+terminal protocol variables already set by the terminal backend:
 
-| Do not inject | Consequence |
+| Variable | Reason |
 | --- | --- |
 | `PROMPT_COMMAND` | `terminal-bash` uses it to tell when a command finished; overriding it leaves the terminal tools waiting for a prompt that never arrives |
 | `PS1`, `TERM` | Prompt and terminal type; changing them confuses output rendering and readiness detection |

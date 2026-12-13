@@ -66,6 +66,13 @@ describe('layerTerminalSpec', () => {
     expect(spec.env).toEqual({ PATH: '/from-caller', TERM: 'xterm-256color' })
   })
 
+  it('保留持久终端的身份, 提示符, 分页器和历史控制变量', () => {
+    const env = { DSH_SESSION_ID: 'agent-1', PS1: 'p', PROMPT_COMMAND: 'done', HISTFILE: '/dev/null', PAGER: 'cat' }
+    const injection = { DSH_SESSION_ID: 'other', PS1: 'z', PROMPT_COMMAND: 'x', HISTFILE: 'history', PAGER: 'less', TEST: 'ok' }
+    const layered = layerTerminalSpec(specOf({ env }), sourceOf({ injection }))
+    expect(layered.env).toEqual({ ...env, TEST: 'ok' })
+  })
+
   it('spec 没有 env 时也能合并', () => {
     const layered = layerTerminalSpec(specOf(), sourceOf({ injection: { PATH: '/injected' } }))
     expect(layered.env).toEqual({ PATH: '/injected' })
@@ -167,6 +174,16 @@ describe('installTerminalEnvHook', () => {
     const hook = installTerminalEnvHook({} as TerminalSpawnProvider, sourceOf(), logger)
     expect(hook.hooked).toBe(false)
     expect(logger.messages[0]).toContain('has no spawnTerminal method')
+  })
+
+  it('后装的包装仍持有旧方法时, 卸载后不再注入', async () => {
+    const provider = new FakeProvider()
+    const hook = installTerminalEnvHook(provider, sourceOf({ injection: { MARK: 'old' } }), loggerOf())
+    const next = provider.spawnTerminal.bind(provider)
+    provider.spawnTerminal = spec => next(spec)
+    hook.dispose()
+    await provider.spawnTerminal(specOf())
+    expect(provider.calls[0]?.env).toBeUndefined()
   })
 
   it('重复 dispose 是空操作, 也不会抹掉别人的包装', () => {

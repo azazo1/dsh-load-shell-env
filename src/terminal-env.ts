@@ -12,10 +12,8 @@
  * 契约而不是内部实现: `spawnTerminal(spec)` 的 `spec.env` 是"在 provider 的环境清理
  * 之后合并的显式条目".
  *
- * 合并顺序与命令侧一致: 注入层压过 `spec.env`. 代价是终端 backend 自己设的终端协议
- * 变量 (`TERM`/`PAGER`/`PS1`/`PROMPT_COMMAND`) 也会被盖掉, 其中 `PROMPT_COMMAND` 是
- * `terminal-bash` 判断命令是否结束的协议. 这里不做键保护, 而是由配置页提醒 user 不要
- * 把这些名字放进导入名单或自定义 env.
+ * 普通变量按命令侧顺序合并. 对已由终端后端设置的协议和历史控制变量, 必须保留
+ * 原值, 否则终端可能无法完成启动或上报一次输入的结束状态.
  *
  * 注入层里的 tombstone (自定义 env 的 `KEY=`) 在终端侧不生效: provider 的终端 spec
  * 只接受字符串值, 传 `undefined` 在 Windows 的 ConPTY 路径上没有删除语义, 所以跳过.
@@ -23,6 +21,11 @@
  */
 
 import type { SubprocessTerminalHandle, SubprocessTerminalSpawnSpec } from '@deepseek-ai/dsh-subprocess'
+import { sessionIdFromEnv } from './session-env-store.ts'
+
+const TERMINAL_PROTOCOL = new Set([
+  'TERM', 'PAGER', 'GIT_PAGER', 'PS1', 'PROMPT_COMMAND', 'BASH_SILENCE_DEPRECATION_WARNING', 'NO_COLOR', 'HISTFILE',
+])
 
 /** 终端继承的开关与注入层来源; 两者都在每次 spawn 时重新读, 改动即时生效. */
 export interface TerminalEnvSource {
@@ -68,9 +71,11 @@ export function layerTerminalSpec(
 ): SubprocessTerminalSpawnSpec {
   if (!source.enabled()) return spec
   const overlay: Record<string, string> = {}
-  const sessionId = spec.env?.DSH_SESSION_ID
+  const sessionId = sessionIdFromEnv(spec.env)
   for (const [name, value] of Object.entries(source.injection(sessionId))) {
-    if (value !== undefined) overlay[name] = value
+    if (value === undefined || name.startsWith('DSH_')) continue
+    if (TERMINAL_PROTOCOL.has(name) && spec.env?.[name] !== undefined) continue
+    overlay[name] = value
   }
   if (Object.keys(overlay).length === 0) return spec
   return { ...spec, env: { ...spec.env, ...overlay } }
@@ -97,8 +102,9 @@ export function installTerminalEnvHook(
     return { hooked: false, dispose: () => {} }
   }
   const hadOwnProperty = Object.hasOwn(provider, 'spawnTerminal')
+  let active = true
   const patched = function (this: unknown, spec: SubprocessTerminalSpawnSpec): Promise<SubprocessTerminalHandle> {
-    return original.call(provider, layerTerminalSpec(spec, source))
+    return original.call(provider, active ? layerTerminalSpec(spec, source) : spec)
   }
   try {
     provider.spawnTerminal = patched
@@ -115,6 +121,7 @@ export function installTerminalEnvHook(
   return {
     hooked: true,
     dispose: () => {
+      active = false
       // 别人在这之后又包了一层的话, 不要把人家的包装抹掉.
       if (provider.spawnTerminal !== patched) return
       if (hadOwnProperty) provider.spawnTerminal = original
